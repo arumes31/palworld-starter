@@ -1,35 +1,37 @@
-# Palworld Server Control
+<p align="center">
+  <img src="./assets/readme/hero.svg" width="100%" alt="Palworld Server Control: players start the server from a web page, and it stops itself when idle">
+</p>
 
-A lightweight web application that controls and manages a Palworld server running in a Docker container, including auto-pausing/stopping on idle, scheduled RCON broadcasts, automatic backups, and Discord invite link caching.
+A small Go web app that lets players start a Palworld server running in Docker, keeps it up while people play, and stops it again when the timer runs out. It also sends scheduled in-game broadcasts, triggers backups, caches a Discord invite, and has an optional admin dashboard.
+
+## How it works
+
+1. A visitor opens the page and solves a captcha (plus Cloudflare Turnstile if you turn it on).
+2. The app starts the game container through a locked-down Docker socket proxy and adds 12 hours to the timer (up to 48 hours).
+3. While players are online, the app sends periodic status broadcasts in-game over the Palworld REST API.
+4. When the timer runs out, the app stops the container. Anyone can extend the timer by solving another captcha.
 
 ## Features
 
-- **Timer & Auto-Pause**: Automatically counts down and stops the server container when the timer expires.
-- **Captcha Verification**: Prevents bots from launching or extending server lifetime. Features German/English mathematical puzzles with copy-protection (disabled copy/paste on puzzle text).
-- **Discord Integration**: Cache and serve dynamic server invites via a Discord bot.
-- **RCON Commands**: Broadcast periodic status updates to active players.
-- **Backups**: Automatically trigger container-level backups.
+- **Timer and auto-stop**: counts down and stops the server container when the timer expires.
+- **Captcha**: keeps bots from starting servers or extending them. Puzzles are maths problems in German or English, and copying the puzzle text is blocked.
+- **Discord integration**: a Discord bot creates server invites, and the app caches and serves them.
+- **In-game broadcasts**: periodic status updates to players who are online.
+- **Backups**: triggers container-level backups automatically.
+- **Multiple servers**: manage several Palworld containers from one page.
+- **Admin GUI**: kick, ban, broadcast, save, start and stop, and scheduled reboots with countdowns.
 
-## Building & Running
+## Quick start
 
-### Prerequisites
-- Go 1.26.10+ installed on your host (`go.mod` specifies Go 1.26.10; container images build with Go 1.27.3).
-- Docker running and accessible (via `DOCKER_HOST` or standard socket).
+The bundled compose file runs the published image behind a Docker socket proxy (see [Hardened deployment](#hardened-deployment)):
 
-### Run Locally
 ```bash
-go run .
+echo "DOCKER_GID=$(getent group docker | cut -d: -f3)" > .env
+mkdir -p data && sudo chown -R 10001:10001 ./data
+docker compose -f docker-compose.ghcr.yml up -d
 ```
 
-### Run Tests
-```bash
-go test -v ./...
-```
-
-### Build Binary
-```bash
-go build -o palworld-starter .
-```
+The app listens on port `5000`. Put a TLS reverse proxy in front of it before you expose it publicly. Edit the `environment:` block for your game container, then see [Configuration](#configuration).
 
 ---
 
@@ -230,6 +232,31 @@ The bundled socket-proxy rules only allow container calls for
 `palworld-server`. If your game containers have other names (e.g. multiple
 servers), edit the `-allowGET` / `-allowPOST` rules to list them, e.g.
 `containers/(palworld-server-1|palworld-server-2)/(json|logs)`.
+
+---
+
+## Development
+
+
+### Prerequisites
+- Go 1.27.4+ installed on your host (`go.mod` and the Docker build both use Go 1.27.4).
+- Docker running and accessible (via `DOCKER_HOST` or standard socket).
+
+### Run Locally
+```bash
+go run .
+```
+
+### Run Tests
+```bash
+go test -v ./...
+```
+
+### Build Binary
+```bash
+go build -o palworld-starter .
+```
+
 
 ---
 
