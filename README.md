@@ -239,7 +239,7 @@ servers), edit the `-allowGET` / `-allowPOST` rules to list them, e.g.
 
 
 ### Prerequisites
-- Go 1.26.10+ installed on your host (`go.mod` specifies Go 1.26.10; container images build with Go 1.27.3).
+- Go 1.27.4+ installed on your host (`go.mod` and the Docker build both use Go 1.27.4).
 - Docker running and accessible (via `DOCKER_HOST` or standard socket).
 
 ### Run Locally
