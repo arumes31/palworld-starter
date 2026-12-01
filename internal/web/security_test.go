@@ -135,6 +135,23 @@ func TestSecurityHeaders(t *testing.T) {
 	}
 }
 
+func TestOversizedBodyIsRejected(t *testing.T) {
+	srv := newTestServer(t)
+	sd := &SessionData{CsrfToken: "tok"}
+	b, _ := json.Marshal(sd)
+	enc, _ := encryptSession(b)
+	// A valid CSRF token padded past the body cap: the form must not parse.
+	form := url.Values{"csrf_token": {"tok"}, "pad": {strings.Repeat("a", maxRequestBodyBytes)}}
+	req := httptest.NewRequest(http.MethodPost, "/add_time", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: "session", Value: enc})
+	rr := httptest.NewRecorder()
+	srv.Routes().ServeHTTP(rr, req)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("oversized body: status %d, want 403", rr.Code)
+	}
+}
+
 func TestSessionCookieFlags(t *testing.T) {
 	t.Setenv("COOKIE_SECURE", "")
 	rr := httptest.NewRecorder()

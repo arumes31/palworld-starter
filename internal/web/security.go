@@ -39,10 +39,16 @@ func contentSecurityPolicy(turnstile bool) string {
 		"frame-ancestors 'none'"
 }
 
+// maxRequestBodyBytes caps every request body. All forms are a few small
+// fields; without a cap Go buffers urlencoded bodies up to 10 MB and spools
+// multipart uploads to disk, which unauthenticated POSTs could abuse.
+const maxRequestBodyBytes = 64 << 10
+
 // securityHeaders adds clickjacking, sniffing and referrer protection to every
-// response.
+// response and caps the request body size.
 func securityHeaders(next http.Handler, csp string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 		h := w.Header()
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Content-Security-Policy", csp)
