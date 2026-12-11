@@ -61,6 +61,7 @@ type Server struct {
 	trustProxy   bool // honour X-Forwarded-For for client IPs
 	captchas     *captchaStore
 	captchaFails *failureLimiter // wrong captcha answers per client IP
+	captchaIssue *failureLimiter // captcha pages requested per client IP
 	loginFails   *failureLimiter // failed admin logins per client IP
 	loginGlobal  *failureLimiter // failed admin logins across all clients
 	revoked      *revocationList // logged-out admin sessions
@@ -88,6 +89,7 @@ func New(instances []*Instance, templateDir, staticDir string, adm *admin.Manage
 		trustProxy:   strings.EqualFold(os.Getenv("TRUST_PROXY_HEADERS"), "true"),
 		captchas:     newCaptchaStore(),
 		captchaFails: newFailureLimiter(10, 30*time.Second, 15*time.Minute, time.Hour),
+		captchaIssue: newFailureLimiter(60, 30*time.Second, 10*time.Minute, time.Minute),
 		loginFails:   newFailureLimiter(5, time.Minute, time.Hour, 24*time.Hour),
 		loginGlobal:  newFailureLimiter(50, time.Minute, 15*time.Minute, 15*time.Minute),
 		revoked:      newRevocationList(),
@@ -181,8 +183,9 @@ func (s *Server) Routes() http.Handler {
 	s.registerAdminRoutes(mux)
 
 	fileServer := http.FileServer(http.Dir(s.staticDir))
-	mux.Handle("/static/", http.StripPrefix("/static", fileServer))
-	return securityHeaders(mux, contentSecurityPolicy(s.turnstile != nil))
+	mux.Handle("/static/", noDirListing(http.StripPrefix("/static", fileServer)))
+	// Pages rendered from templates replace this with a nonce-carrying policy.
+	return securityHeaders(mux, contentSecurityPolicy(s.turnstile != nil, ""))
 }
 
 // ServerPanel is the per-server view model for the index page. Status adds a
@@ -213,6 +216,7 @@ type PageContext struct {
 	QuestionSegments       []captcha.Segment
 	RetryTarget            string
 	CsrfToken              string
+	CspNonce               string // allows this response's inline scripts
 	TurnstileSiteKey       string
 	ServerAddress          string
 	BootEstimateSeconds    int
@@ -295,6 +299,8 @@ func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, tmplName
 	}
 
 	ctx.AppVersion = AppVersion
+	ctx.CspNonce = randomToken(16)
+	w.Header().Set("Content-Security-Policy", contentSecurityPolicy(s.turnstile != nil, ctx.CspNonce))
 	ctx.SiteURL = s.siteURL(r)
 	ctx.GoogleSiteVerification = os.Getenv("GOOGLE_SITE_VERIFICATION")
 	ctx.BingSiteVerification = os.Getenv("BING_SITE_VERIFICATION")
@@ -382,6 +388,16 @@ func (s *Server) handleCaptchaPage(isStart bool) http.HandlerFunc {
 			http.NotFound(w, r)
 			return
 		}
+
+		// Every page view stores a challenge; without a cap one client could
+		// flood the store and evict everybody else's pending captchas.
+		ip, now := s.clientIP(r), time.Now()
+		if wait := s.captchaIssue.blocked(ip, now); wait > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+			http.Error(w, "Too many captcha requests - please try again later.", http.StatusTooManyRequests)
+			return
+		}
+		s.captchaIssue.fail(ip, now)
 
 		lang := r.URL.Query().Get("lang")
 		if lang == "" {
@@ -545,8 +561,7 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sessionData := getSession(r)
-	submittedCsrf := r.FormValue("csrf_token")
-	if submittedCsrf == "" || submittedCsrf != sessionData.CsrfToken {
+	if !checkCsrf(sessionData, r) {
 		http.Error(w, "Forbidden - CSRF verification failed", http.StatusForbidden)
 		return
 	}
@@ -605,8 +620,7 @@ func (s *Server) handleAddTime(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sessionData := getSession(r)
-	submittedCsrf := r.FormValue("csrf_token")
-	if submittedCsrf == "" || submittedCsrf != sessionData.CsrfToken {
+	if !checkCsrf(sessionData, r) {
 		http.Error(w, "Forbidden - CSRF verification failed", http.StatusForbidden)
 		return
 	}

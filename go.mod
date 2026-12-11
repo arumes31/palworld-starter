@@ -1,6 +1,6 @@
 module github.com/arumes31/palworld-starter
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/containerd/errdefs v1.0.0

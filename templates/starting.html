@@ -31,7 +31,7 @@
 {{ end }}
 
 {{ define "scripts" }}
-<script>
+<script nonce="{{ .CspNonce }}">
     const bootEstimate = {{ tojson .BootEstimateSeconds }};
     const srvId = {{ tojson .ServerID }};
     const lang = "{{ .Language }}";

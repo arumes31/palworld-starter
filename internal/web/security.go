@@ -14,12 +14,16 @@ import (
 	"time"
 )
 
-// contentSecurityPolicy allows only same-origin resources plus Google Fonts
-// and, when turnstile is set, Cloudflare's challenge script and frame. Inline
-// scripts and styles are still used by the templates, so 'unsafe-inline' stays
-// for now; framing this site is forbidden entirely.
-func contentSecurityPolicy(turnstile bool) string {
-	scripts, frames, connect := "'self' 'unsafe-inline'", "'none'", "'self'"
+// contentSecurityPolicy allows only same-origin resources and, when turnstile
+// is set, Cloudflare's challenge script and frame. Inline scripts run only
+// when they carry the per-response nonce (empty: none are allowed), so injected
+// markup cannot execute. Inline style attributes are still used by the
+// templates, so style-src keeps 'unsafe-inline'; framing is forbidden entirely.
+func contentSecurityPolicy(turnstile bool, nonce string) string {
+	scripts, frames, connect := "'self'", "'none'", "'self'"
+	if nonce != "" {
+		scripts += " 'nonce-" + nonce + "'"
+	}
 	if turnstile {
 		const cf = "https://challenges.cloudflare.com"
 		scripts += " " + cf
@@ -28,8 +32,8 @@ func contentSecurityPolicy(turnstile bool) string {
 	}
 	return "default-src 'self'; " +
 		"script-src " + scripts + "; " +
-		"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
-		"font-src 'self' https://fonts.gstatic.com; " +
+		"style-src 'self' 'unsafe-inline'; " +
+		"font-src 'self'; " +
 		"img-src 'self' data: blob:; " +
 		"connect-src " + connect + "; " +
 		"frame-src " + frames + "; " +
@@ -54,6 +58,22 @@ func securityHeaders(next http.Handler, csp string) http.Handler {
 		h.Set("Content-Security-Policy", csp)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
+		// Browsers ignore HSTS on plain HTTP, so a spoofed proto header is harmless.
+		if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// noDirListing answers 404 for directory paths, so the file server never
+// lists the contents of the static directory.
+func noDirListing(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/") {
+			http.NotFound(w, r)
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
 }

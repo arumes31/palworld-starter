@@ -72,7 +72,7 @@ func TestTurnstileCSPAndWidget(t *testing.T) {
 	rr = httptest.NewRecorder()
 	srv.Routes().ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/captcha", nil))
 	csp := rr.Header().Get("Content-Security-Policy")
-	for _, want := range []string{"script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com", "frame-src https://challenges.cloudflare.com"} {
+	for _, want := range []string{"https://challenges.cloudflare.com; style-src", "frame-src https://challenges.cloudflare.com"} {
 		if !strings.Contains(csp, want) {
 			t.Errorf("CSP %q lacks %q", csp, want)
 		}

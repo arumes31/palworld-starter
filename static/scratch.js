@@ -5,6 +5,13 @@
     'use strict';
 
     function initScratch() {
+        // Keep the question text from being copied out for a solver.
+        document.querySelectorAll('.question').forEach(function (q) {
+            ['copy', 'cut', 'selectstart'].forEach(function (ev) {
+                q.addEventListener(ev, function (e) { e.preventDefault(); });
+            });
+        });
+
         const wraps = document.querySelectorAll('.scratch-wrap');
         if (!wraps.length) return;
 

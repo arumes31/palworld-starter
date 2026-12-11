@@ -199,7 +199,7 @@
 {{ end }}
 
 {{ define "scripts" }}
-<script>
+<script nonce="{{ .CspNonce }}">
     const servers = {{ tojson .Servers }};
     const lang = "{{ .Language }}";
     const maxPlayers = 32;

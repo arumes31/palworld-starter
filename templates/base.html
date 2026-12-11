@@ -26,9 +26,6 @@
     <meta name="twitter:description" content="{{ if eq .Language "de" }}Gratis Palworld Dedicated Server. Per Captcha starten – Weltdaten werden niemals gelöscht.{{ else }}Free Palworld dedicated servers. Start with a captcha – world data is never wiped.{{ end }}">
     <meta name="twitter:image" content="{{ .SiteURL }}static/og.png">
     <link rel="icon" href="/static/5.ico" type="image/x-icon">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Sora:wght@600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/style.css?v={{ .AppVersion }}">
     {{ block "head" . }}{{ end }}
 </head>
@@ -38,7 +35,7 @@
     <script src="/static/background.js?v={{ .AppVersion }}" defer></script>
 
     <!-- Discord Floating Action Button -->
-    <a href="{{ .DiscordUrl }}" target="_blank" class="discord-fab" title="Join our Discord">
+    <a href="{{ .DiscordUrl }}" target="_blank" rel="noopener noreferrer" class="discord-fab" title="Join our Discord">
         <img src="/static/discord-logo.webp" alt="Discord" class="discord-icon">
         <span class="tooltip">Join Discord</span>
     </a>
