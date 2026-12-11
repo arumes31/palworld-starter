@@ -40,6 +40,10 @@ const maxTimeRemaining = 48 * 3600
 // as well as failure.
 const publicActionsPerHour = 6
 
+// captchaPagesPerBurst is how many captcha pages one client IP may open
+// without a minute's pause before it is locked out.
+const captchaPagesPerBurst = 60
+
 // Instance is one managed Palworld server.
 type Instance struct {
 	ID          string
@@ -89,7 +93,7 @@ func New(instances []*Instance, templateDir, staticDir string, adm *admin.Manage
 		trustProxy:   strings.EqualFold(os.Getenv("TRUST_PROXY_HEADERS"), "true"),
 		captchas:     newCaptchaStore(),
 		captchaFails: newFailureLimiter(10, 30*time.Second, 15*time.Minute, time.Hour),
-		captchaIssue: newFailureLimiter(60, 30*time.Second, 10*time.Minute, time.Minute),
+		captchaIssue: newFailureLimiter(captchaPagesPerBurst-1, 30*time.Second, 10*time.Minute, time.Minute),
 		loginFails:   newFailureLimiter(5, time.Minute, time.Hour, 24*time.Hour),
 		loginGlobal:  newFailureLimiter(50, time.Minute, 15*time.Minute, 15*time.Minute),
 		revoked:      newRevocationList(),
@@ -391,13 +395,11 @@ func (s *Server) handleCaptchaPage(isStart bool) http.HandlerFunc {
 
 		// Every page view stores a challenge; without a cap one client could
 		// flood the store and evict everybody else's pending captchas.
-		ip, now := s.clientIP(r), time.Now()
-		if wait := s.captchaIssue.blocked(ip, now); wait > 0 {
+		if wait := s.captchaIssue.admit(s.clientIP(r), time.Now()); wait > 0 {
 			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 			http.Error(w, "Too many captcha requests - please try again later.", http.StatusTooManyRequests)
 			return
 		}
-		s.captchaIssue.fail(ip, now)
 
 		lang := r.URL.Query().Get("lang")
 		if lang == "" {

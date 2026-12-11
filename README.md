@@ -217,10 +217,11 @@ jitter, colour and overdrawn clutter), which makes scripted reading harder but
 cannot rule it out. Two further layers limit automation:
 
 - Each client IP may open 60 captcha pages in a row; after that it is locked
-  out for 30 seconds, doubling up to 10 minutes, until it pauses for a minute.
+  out for 30 seconds, doubling up to 10 minutes. The count is forgotten once
+  the client has paused for a minute after its lockout ended.
   This keeps one client from flooding the store of pending captchas.
 - Each client IP may make 6 successful starts/extensions before it is locked out
-  (30 minutes, doubling up to 6 hours; forgotten after an idle hour). Behind a
+  (30 minutes, doubling up to 6 hours; forgotten after an idle hour that starts when the lockout ends). Behind a
   reverse proxy set `TRUST_PROXY_HEADERS=true`, otherwise all visitors share
   the proxy's address.
 - For real bot protection set `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`.

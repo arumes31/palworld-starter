@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestInlineScriptsNeedNonce(t *testing.T) {
@@ -73,14 +74,51 @@ func TestCaptchaPageIsRateLimited(t *testing.T) {
 		srv.Routes().ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/captcha", nil))
 		return rr.Code
 	}
-	for i := 0; i < 60; i++ {
+	for i := 0; i < captchaPagesPerBurst; i++ {
 		if code := get(); code != http.StatusOK {
 			t.Fatalf("captcha page %d = %d, want 200", i+1, code)
 		}
 	}
-	get() // the 61st request trips the lockout
 	if code := get(); code != http.StatusTooManyRequests {
-		t.Errorf("captcha page after flood = %d, want 429", code)
+		t.Errorf("captcha page past the limit = %d, want 429", code)
+	}
+}
+
+// Sitting out a lockout is not idleness: the next failure must escalate
+// instead of starting over with a fresh allowance.
+func TestLockoutDoesNotResetEscalation(t *testing.T) {
+	l := newFailureLimiter(1, time.Minute, time.Hour, time.Minute)
+	now := time.Now()
+	l.fail("ip", now)
+	l.fail("ip", now) // first lockout: 1 minute
+	now = now.Add(time.Minute + time.Second)
+	l.fail("ip", now)
+	if got := l.blocked("ip", now); got != 2*time.Minute {
+		t.Errorf("lockout after waiting one out = %v, want 2m", got)
+	}
+	// A real idle window after the lockout ends does forgive.
+	now = now.Add(2*time.Minute + time.Minute + time.Second)
+	l.fail("ip", now)
+	if got := l.blocked("ip", now); got != 0 {
+		t.Errorf("lockout after an idle window = %v, want 0", got)
+	}
+}
+
+func TestOversizedFlashIsTruncated(t *testing.T) {
+	srv, _ := newAdminServer(t, "secret-long-enough")
+	cookie := adminCookie(t, srv.admin, "secret-long-enough", "tok")
+	form := url.Values{"csrf_token": {"tok"}, "srv": {"alpha"}, "op": {"add"}, "type": {strings.Repeat("x", 3500)}}
+	req := httptest.NewRequest(http.MethodPost, "/admin/schedule", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(cookie)
+	rr := httptest.NewRecorder()
+	srv.Routes().ServeHTTP(rr, req)
+	c := rr.Result().Cookies()[0]
+	if len(c.Name)+len(c.Value) > 4096 {
+		t.Fatalf("session cookie is %d bytes, over the browser limit", len(c.Name)+len(c.Value))
+	}
+	if sd, err := sessionFromCookie(c); err != nil || !sd.AdminFlashErr || sd.AdminFlash == "" {
+		t.Errorf("truncated flash lost: %+v %v", sd, err)
 	}
 }
 

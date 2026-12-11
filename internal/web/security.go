@@ -170,6 +170,23 @@ func (l *failureLimiter) blocked(key string, now time.Time) time.Duration {
 func (l *failureLimiter) fail(key string, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.failLocked(key, now)
+}
+
+// admit counts one use of key and returns 0, or returns the remaining lockout
+// without counting. Check and count share one lock, so concurrent requests
+// cannot both slip past the limit.
+func (l *failureLimiter) admit(key string, now time.Time) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if e := l.entries[key]; e != nil && now.Before(e.lockedUntil) {
+		return e.lockedUntil.Sub(now)
+	}
+	l.failLocked(key, now)
+	return 0
+}
+
+func (l *failureLimiter) failLocked(key string, now time.Time) {
 	e := l.entries[key]
 	if e == nil {
 		if len(l.entries) >= limiterMaxEntries {
@@ -177,7 +194,9 @@ func (l *failureLimiter) fail(key string, now time.Time) {
 		}
 		e = &failureEntry{}
 		l.entries[key] = e
-	} else if now.Sub(e.last) > l.window {
+	} else if now.Sub(e.last) > l.window && now.Sub(e.lockedUntil) > l.window {
+		// Idle time counts from the end of a lockout: sitting one out must
+		// not reset the escalation.
 		e.fails = 0
 	}
 	e.fails++

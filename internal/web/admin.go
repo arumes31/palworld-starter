@@ -17,6 +17,9 @@ import (
 	"github.com/arumes31/palworld-starter/internal/game"
 )
 
+// maxFlashRunes keeps a flashed message well inside the 4 KB cookie limit.
+const maxFlashRunes = 300
+
 // adminSessionTTL is how long an admin login stays valid.
 const adminSessionTTL = 8 * time.Hour
 
@@ -468,6 +471,11 @@ func (s *Server) adminRedirect(w http.ResponseWriter, r *http.Request, msg, errM
 	sd.AdminFlash, sd.AdminFlashErr = msg, false
 	if errMsg != "" {
 		sd.AdminFlash, sd.AdminFlashErr = errMsg, true
+	}
+	// Errors can echo form input; an oversized cookie would be dropped by the
+	// browser and the message lost.
+	if runes := []rune(sd.AdminFlash); len(runes) > maxFlashRunes {
+		sd.AdminFlash = string(runes[:maxFlashRunes]) + "…"
 	}
 	saveSession(w, r, sd)
 	http.Redirect(w, r, "/admin", http.StatusSeeOther)
