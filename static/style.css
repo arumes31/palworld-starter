@@ -3,6 +3,21 @@
    Tokens ported from the Tailwind mockup config.
    ============================================================ */
 
+/* Variable fonts served from this origin (SIL Open Font License), so no
+   visitor data goes to a font CDN. */
+@font-face {
+    font-family: 'Inter';
+    font-weight: 400 600;
+    font-display: swap;
+    src: url(/static/fonts/inter-latin.woff2) format('woff2');
+}
+@font-face {
+    font-family: 'Sora';
+    font-weight: 600 800;
+    font-display: swap;
+    src: url(/static/fonts/sora-latin.woff2) format('woff2');
+}
+
 :root {
     --background: #0a1323;
     --surface: #0a1323;

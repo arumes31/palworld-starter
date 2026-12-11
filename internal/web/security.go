@@ -14,12 +14,16 @@ import (
 	"time"
 )
 
-// contentSecurityPolicy allows only same-origin resources plus Google Fonts
-// and, when turnstile is set, Cloudflare's challenge script and frame. Inline
-// scripts and styles are still used by the templates, so 'unsafe-inline' stays
-// for now; framing this site is forbidden entirely.
-func contentSecurityPolicy(turnstile bool) string {
-	scripts, frames, connect := "'self' 'unsafe-inline'", "'none'", "'self'"
+// contentSecurityPolicy allows only same-origin resources and, when turnstile
+// is set, Cloudflare's challenge script and frame. Inline scripts run only
+// when they carry the per-response nonce (empty: none are allowed), so injected
+// markup cannot execute. Inline style attributes are still used by the
+// templates, so style-src keeps 'unsafe-inline'; framing is forbidden entirely.
+func contentSecurityPolicy(turnstile bool, nonce string) string {
+	scripts, frames, connect := "'self'", "'none'", "'self'"
+	if nonce != "" {
+		scripts += " 'nonce-" + nonce + "'"
+	}
 	if turnstile {
 		const cf = "https://challenges.cloudflare.com"
 		scripts += " " + cf
@@ -28,8 +32,8 @@ func contentSecurityPolicy(turnstile bool) string {
 	}
 	return "default-src 'self'; " +
 		"script-src " + scripts + "; " +
-		"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
-		"font-src 'self' https://fonts.gstatic.com; " +
+		"style-src 'self' 'unsafe-inline'; " +
+		"font-src 'self'; " +
 		"img-src 'self' data: blob:; " +
 		"connect-src " + connect + "; " +
 		"frame-src " + frames + "; " +
@@ -54,6 +58,22 @@ func securityHeaders(next http.Handler, csp string) http.Handler {
 		h.Set("Content-Security-Policy", csp)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
+		// Browsers ignore HSTS on plain HTTP, so a spoofed proto header is harmless.
+		if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// noDirListing answers 404 for directory paths, so the file server never
+// lists the contents of the static directory.
+func noDirListing(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/") {
+			http.NotFound(w, r)
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -150,6 +170,23 @@ func (l *failureLimiter) blocked(key string, now time.Time) time.Duration {
 func (l *failureLimiter) fail(key string, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.failLocked(key, now)
+}
+
+// admit counts one use of key and returns 0, or returns the remaining lockout
+// without counting. Check and count share one lock, so concurrent requests
+// cannot both slip past the limit.
+func (l *failureLimiter) admit(key string, now time.Time) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if e := l.entries[key]; e != nil && now.Before(e.lockedUntil) {
+		return e.lockedUntil.Sub(now)
+	}
+	l.failLocked(key, now)
+	return 0
+}
+
+func (l *failureLimiter) failLocked(key string, now time.Time) {
 	e := l.entries[key]
 	if e == nil {
 		if len(l.entries) >= limiterMaxEntries {
@@ -157,7 +194,9 @@ func (l *failureLimiter) fail(key string, now time.Time) {
 		}
 		e = &failureEntry{}
 		l.entries[key] = e
-	} else if now.Sub(e.last) > l.window {
+	} else if now.Sub(e.last) > l.window && now.Sub(e.lockedUntil) > l.window {
+		// Idle time counts from the end of a lockout: sitting one out must
+		// not reset the escalation.
 		e.fails = 0
 	}
 	e.fails++

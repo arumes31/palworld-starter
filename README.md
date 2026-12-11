@@ -2,6 +2,13 @@
   <img src="./assets/readme/hero.svg" width="100%" alt="Palworld Server Control: players start the server from a web page, and it stops itself when idle">
 </p>
 
+<p align="center">
+  <a href="https://github.com/arumes31/palworld-starter/actions/workflows/ci.yml"><img src="https://github.com/arumes31/palworld-starter/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+  <a href="https://github.com/arumes31/palworld-starter/actions/workflows/codeql.yml"><img src="https://github.com/arumes31/palworld-starter/actions/workflows/codeql.yml/badge.svg" alt="CodeQL status"></a>
+  <a href="./go.mod"><img src="https://img.shields.io/github/go-mod/go-version/arumes31/palworld-starter" alt="Go version"></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/github/license/arumes31/palworld-starter" alt="MIT license"></a>
+</p>
+
 A small Go web app that lets players start a Palworld server running in Docker, keeps it up while people play, and stops it again when the timer runs out. It also sends scheduled in-game broadcasts, triggers backups, caches a Discord invite, and has an optional admin dashboard.
 
 ## How it works
@@ -209,14 +216,41 @@ The number images are randomly distorted on every request (dot size, shear,
 jitter, colour and overdrawn clutter), which makes scripted reading harder but
 cannot rule it out. Two further layers limit automation:
 
+- Each client IP may open 60 captcha pages in a row; after that it is locked
+  out for 30 seconds, doubling up to 10 minutes. The count is forgotten once
+  the client has paused for a minute after its lockout ended.
+  This keeps one client from flooding the store of pending captchas.
 - Each client IP may make 6 successful starts/extensions before it is locked out
-  (30 minutes, doubling up to 6 hours; forgotten after an idle hour). Behind a
+  (30 minutes, doubling up to 6 hours; forgotten after an idle hour that starts when the lockout ends). Behind a
   reverse proxy set `TRUST_PROXY_HEADERS=true`, otherwise all visitors share
   the proxy's address.
 - For real bot protection set `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`.
   The widget appears below the puzzle and its token is checked against
   Cloudflare before the action runs; the Content-Security-Policy then allows
   `challenges.cloudflare.com`.
+
+### Browser security
+
+Every response carries `X-Frame-Options: DENY`, `X-Content-Type-Options:
+nosniff`, `Referrer-Policy: same-origin` and a Content-Security-Policy. Over
+HTTPS (directly or via `X-Forwarded-Proto: https`) it also carries
+`Strict-Transport-Security` for one year.
+
+- **Scripts**: the policy has no `'unsafe-inline'` for scripts. Each page gets
+  a fresh random nonce and only the page's own inline scripts carry it, so
+  injected markup cannot run script. Inline `style` attributes are still
+  allowed.
+- **No third-party requests**: fonts (Inter, Sora, SIL Open Font License) are
+  served from `static/fonts/`. The only external origin a page can load is
+  `challenges.cloudflare.com`, and only when Turnstile is enabled.
+- **Sessions**: the session cookie is AES-256-GCM encrypted. Set `SESSION_KEY`
+  to a long random value (`openssl rand -hex 32`); a key under 32 characters
+  logs a warning. The CSRF token is replaced on admin login.
+- **Admin messages**: dashboard notices and errors travel in the session
+  cookie, not the URL, so a crafted link cannot put text into the banner.
+  Connection errors to the game API are logged in full and shown to the admin
+  without the internal address.
+- **Static files**: `/static/` serves files only; directory listings return 404.
 
 ### Game REST API
 
@@ -235,11 +269,54 @@ servers), edit the `-allowGET` / `-allowPOST` rules to list them, e.g.
 
 ---
 
+## Architecture
+
+```mermaid
+flowchart LR
+    V[Visitor / admin] -->|HTTPS| P[TLS reverse proxy]
+    P --> A[palworld-starter :5000]
+    A -->|inspect, logs, start, stop, exec| S[Docker socket proxy]
+    S --> D[(Docker daemon)]
+    D --> G[Palworld container]
+    A -->|REST API, Basic auth| G
+    A --> F[(STATE_DIR: timers, admin.json, revocations)]
+    A -.->|optional| T[Cloudflare Turnstile]
+    A -.->|optional| C[Discord API]
+```
+
+One Go process serves the pages and runs the background tickers (timer,
+player-based extension, broadcasts, backups, scheduled reboots). It keeps no
+database: state is a few JSON files in `STATE_DIR`, written atomically.
+
+### Technology stack
+
+| Part | Technology |
+|---|---|
+| Language | Go 1.27.5, standard library `net/http` and `html/template` |
+| Docker access | `github.com/moby/moby/client` v0.6.3 |
+| Frontend | Server-rendered HTML, plain CSS and JavaScript, no build step |
+| Image | Multi-stage build on `alpine:3.24`, static binary |
+| CI | GitHub Actions: golangci-lint, gosec, govulncheck, CodeQL, gitleaks, dependency review |
+
+### Project structure
+
+```text
+main.go              configuration, tickers, HTTP server
+internal/web/        routes, sessions, CSRF, rate limits, security headers, admin GUI
+internal/game/       Docker container control and Palworld REST API client
+internal/admin/      admin passwords, scopes, reboot schedules
+internal/captcha/    puzzle generation and number images
+internal/discord/    cached Discord invite
+internal/state/      persisted remaining time
+templates/           HTML pages (base.html plus one file per page)
+static/              CSS, JavaScript, fonts, images
+```
+
 ## Development
 
 
 ### Prerequisites
-- Go 1.27.4+ installed on your host (`go.mod` and the Docker build both use Go 1.27.4).
+- Go 1.27.5+ installed on your host (`go.mod` and the Docker build both use Go 1.27.5).
 - Docker running and accessible (via `DOCKER_HOST` or standard socket).
 
 ### Run Locally
@@ -256,6 +333,38 @@ go test -v ./...
 ```bash
 go build -o palworld-starter .
 ```
+
+### Workflow and coding standards
+
+- Work on a branch and open a pull request against `main`; `main` is never
+  committed to directly. CI must be green before a merge.
+- Run `make lint` (golangci-lint), `make security` (gosec, govulncheck) and
+  `make test` before pushing. `make deps` checks that `go.mod` is tidy.
+- Keep to the standard library where it is enough, and serve all assets from
+  `static/` instead of a CDN.
+- Inline `<script>` blocks need `nonce="{{ .CspNonce }}"`. Do not add inline
+  event handlers (`onclick=...`); the Content-Security-Policy blocks them.
+- Every state-changing route is a POST that checks the CSRF token with
+  `checkCsrf`.
+
+### Testing
+
+Tests are plain `go test` with `net/http/httptest`; there is no test framework
+or mock library. Handler tests live next to the code in `internal/web/`
+(`security_test.go` and `hardening_test.go` cover the security behaviour).
+Add a test for every change to authentication, rate limits or headers.
+
+## Contributing
+
+Issues and pull requests are welcome. Keep changes small, add a test for new
+logic, and update this README when behaviour or configuration changes. Report
+security problems privately through GitHub's
+[security advisories](https://github.com/arumes31/palworld-starter/security/advisories/new)
+instead of a public issue.
+
+## License
+
+[MIT](./LICENSE)
 
 
 ---

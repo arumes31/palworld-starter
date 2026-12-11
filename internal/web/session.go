@@ -22,6 +22,9 @@ var sessionKey []byte
 // mid-captcha.
 func init() {
 	if v := os.Getenv("SESSION_KEY"); v != "" {
+		if len(v) < 32 {
+			log.Println("WARNING: SESSION_KEY is shorter than 32 characters; use a long random value (e.g. openssl rand -hex 32)")
+		}
 		sum := sha256.Sum256([]byte(v))
 		sessionKey = sum[:]
 		return
@@ -49,6 +52,10 @@ type SessionData struct {
 	AdminExpires  int64  `json:"admin_expires,omitempty"` // unix; admin session validity
 	// AdminSessionID is a per-login nonce; logout revokes it server-side.
 	AdminSessionID string `json:"admin_session_id,omitempty"`
+	// AdminFlash is a one-time dashboard message. It travels in the encrypted
+	// session, not the URL, so a crafted link cannot plant text in the banner.
+	AdminFlash    string `json:"admin_flash,omitempty"`
+	AdminFlashErr bool   `json:"admin_flash_err,omitempty"`
 }
 
 func getSession(r *http.Request) *SessionData {

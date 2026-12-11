@@ -213,7 +213,7 @@
 {{ end }}
 
 {{ define "scripts" }}
-<script>
+<script nonce="{{ .CspNonce }}">
     const CSRF = "{{ .CsrfToken }}";
 
     function fmtTime(sec) {

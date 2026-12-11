@@ -1,7 +1,9 @@
 package web
 
 import (
+	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -14,6 +16,9 @@ import (
 	"github.com/arumes31/palworld-starter/internal/discord"
 	"github.com/arumes31/palworld-starter/internal/game"
 )
+
+// maxFlashRunes keeps a flashed message well inside the 4 KB cookie limit.
+const maxFlashRunes = 300
 
 // adminSessionTTL is how long an admin login stays valid.
 const adminSessionTTL = 8 * time.Hour
@@ -93,7 +98,7 @@ func ensureCsrf(sd *SessionData) {
 // checkCsrf validates the submitted CSRF token against the session.
 func checkCsrf(sd *SessionData, r *http.Request) bool {
 	tok := r.FormValue("csrf_token")
-	return tok != "" && tok == sd.CsrfToken
+	return tok != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(sd.CsrfToken)) == 1
 }
 
 func (s *Server) handleAdminLogin(w http.ResponseWriter, r *http.Request) {
@@ -145,7 +150,8 @@ func (s *Server) handleAdminLogin(w http.ResponseWriter, r *http.Request) {
 	sd.AdminRevision = revision
 	sd.AdminExpires = time.Now().Add(adminSessionTTL).Unix()
 	sd.AdminSessionID = randomToken(16)
-	ensureCsrf(sd)
+	// Fresh token for the privileged session; the pre-login one is dropped.
+	sd.CsrfToken = randomToken(16)
 	saveSession(w, r, sd)
 	log.Printf("admin: login for scope %q", scope)
 	http.Redirect(w, r, "/admin", http.StatusSeeOther)
@@ -196,6 +202,11 @@ func (s *Server) handleAdminDashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ensureCsrf(sd)
+	notice, errMsg := sd.AdminFlash, ""
+	if sd.AdminFlashErr {
+		notice, errMsg = "", sd.AdminFlash
+	}
+	sd.AdminFlash, sd.AdminFlashErr = "", false
 	saveSession(w, r, sd)
 
 	jobsByServer := map[string][]adminJobView{}
@@ -245,8 +256,8 @@ func (s *Server) handleAdminDashboard(w http.ResponseWriter, r *http.Request) {
 		AdminScope:   scope,
 		AdminGlobal:  admin.IsGlobal(scope),
 		AdminServers: views,
-		AdminError:   r.URL.Query().Get("err"),
-		AdminNotice:  r.URL.Query().Get("msg"),
+		AdminError:   errMsg,
+		AdminNotice:  notice,
 	})
 }
 
@@ -341,6 +352,12 @@ func (s *Server) handleAdminAction(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err != nil {
+		// Transport errors embed the internal REST URL; keep that in the log.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			log.Printf("admin: %s on %q failed: %v", action, serverID, err)
+			err = errPlain("game server API unreachable")
+		}
 		s.adminRedirect(w, r, "", err.Error())
 		return
 	}
@@ -450,13 +467,18 @@ func (s *Server) handleAdminPlayers(w http.ResponseWriter, r *http.Request) {
 
 // adminRedirect sends the admin back to the dashboard with a notice or error.
 func (s *Server) adminRedirect(w http.ResponseWriter, r *http.Request, msg, errMsg string) {
-	target := "/admin"
+	sd := getSession(r)
+	sd.AdminFlash, sd.AdminFlashErr = msg, false
 	if errMsg != "" {
-		target += "?err=" + url.QueryEscape(errMsg)
-	} else if msg != "" {
-		target += "?msg=" + url.QueryEscape(msg)
+		sd.AdminFlash, sd.AdminFlashErr = errMsg, true
 	}
-	http.Redirect(w, r, target, http.StatusSeeOther)
+	// Errors can echo form input; an oversized cookie would be dropped by the
+	// browser and the message lost.
+	if runes := []rune(sd.AdminFlash); len(runes) > maxFlashRunes {
+		sd.AdminFlash = string(runes[:maxFlashRunes]) + "…"
+	}
+	saveSession(w, r, sd)
+	http.Redirect(w, r, "/admin", http.StatusSeeOther)
 }
 
 func errPlain(msg string) error   { return fmt.Errorf("%s", msg) }
