@@ -4,6 +4,11 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      # init/analyze/upload-sarif must share one version, or the CodeQL run fails.
+      codeql-action:
+        patterns:
+          - "github/codeql-action/*"
   - package-ecosystem: "gomod"
     directory: "/"
     schedule:
