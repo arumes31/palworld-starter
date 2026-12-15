@@ -34,8 +34,8 @@ COPY static ./static
 # Expose port 5000
 EXPOSE 5000
 
-# busybox wget ships with alpine; /healthz answers without touching the game server
-HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+# busybox wget ships with alpine; /healthz may run a Docker inspect (5s timeout) when the status cache is stale
+HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
   CMD wget -q -O /dev/null http://127.0.0.1:5000/healthz || exit 1
 
 # Run the application
