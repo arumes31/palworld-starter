@@ -38,7 +38,7 @@ mkdir -p data && sudo chown -R 10001:10001 ./data
 docker compose -f docker-compose.ghcr.yml up -d
 ```
 
-The app listens on port `5000`. Put a TLS reverse proxy in front of it before you expose it publicly. Edit the `environment:` block for your game container, then see [Configuration](#configuration).
+Both bundled Compose files publish the app on `127.0.0.1:5000` only. Point a host TLS reverse proxy at that address for public access. If the proxy runs in Docker, attach it to the app's private network and use `palworld-starter:5000`; remove the host port mapping if it is not needed. Do not publish the backend port on all host interfaces. Edit the `environment:` block for your game container, then see [Configuration](#configuration).
 
 ---
 
