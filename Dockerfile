@@ -22,7 +22,7 @@ FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25d
 # this user behind a Docker socket proxy. The image itself still defaults to
 # root so existing deployments that mount /var/run/docker.sock directly keep
 # working; see "Hardened deployment" in the README.
-RUN apk --no-cache add ca-certificates &&     addgroup -S -g 10001 app &&     adduser -S -D -H -u 10001 -G app app
+RUN apk --no-cache add ca-certificates 'busybox>=1.38.0-r13' 'busybox-binsh>=1.38.0-r13' 'ssl_client>=1.38.0-r13' &&     addgroup -S -g 10001 app &&     adduser -S -D -H -u 10001 -G app app
 
 WORKDIR /app
 
