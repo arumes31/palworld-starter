@@ -63,10 +63,12 @@ The [deployment Compose file](docker-compose.ghcr.yml) pulls
 the app behind a scoped Docker socket proxy, so a single standalone
 `docker run` does not replace this deployment.
 
-The example publishes port 5000. For a local-only first run, change the
-host mapping to `127.0.0.1:5000:5000` before starting. Configure a TLS
-reverse proxy before exposing the UI, and set the managed container name
-consistently in the app and socket proxy allowlist.
+Both bundled Compose files publish the app on `127.0.0.1:5000` only. Point
+a host TLS reverse proxy at that address for public access. If the proxy
+runs in Docker, attach it to the app's private network and use
+`palworld-starter:5000`; remove the host port mapping if it is not needed.
+Do not publish the backend port on all host interfaces. Set the managed
+container name consistently in the app and socket proxy allowlist.
 
 <details>
 <summary>Local build and updates</summary>
@@ -101,7 +103,7 @@ Set the following environment variables:
 | `ADMIN_PASSWORD` | Palworld REST API admin password | *scraped from the game container's env* |
 | `ADMIN_GUI_PASSWORD` | Global admin-GUI login password. Enables the admin GUI at `/admin` when set | *unset (admin GUI disabled)* |
 | `SESSION_KEY` | Secret used to encrypt session cookies; set it so sessions survive restarts | *random per start* |
-| `STOP_TOKEN` | Shared secret for `POST /stop` via the `X-Stop-Token` header (set it whenever a reverse proxy runs in front of the app). Without it, only a loopback peer sending no `X-Forwarded-For`/`X-Real-IP`/`Forwarded` header is accepted; this is a best-effort check, not proof the caller is local, since a proxy that strips those headers is indistinguishable | *unset (loopback peer without forwarding headers)* |
+| `STOP_TOKEN` | High-entropy shared secret for `POST /stop` via `X-Stop-Token` (minimum 32 bytes; generate 32 random bytes, e.g. `openssl rand -hex 32`). The route refuses requests entirely without a suitable token, including loopback. Existing local callers must set and supply the token. This does not affect timed shutdown or the authenticated admin page. | *unset (route disabled)* |
 | `ALLOWED_HOSTS` | Comma-separated hostnames the site is served under. When `WEBSITE_URL` is unset, canonical/sitemap URLs only use a request host from this list (else the first entry) | *unset (any Host header)* |
 | `TRUST_PROXY_HEADERS` | Set to `true` behind a reverse proxy so rate limits use the client IP from `X-Forwarded-For` instead of the proxy's address, and canonical/sitemap URLs honour `X-Forwarded-Host`. Only enable behind a proxy that overwrites (not appends to or passes through) both `X-Forwarded-For` and `X-Forwarded-Host`, and make the app unreachable except through that proxy | `false` |
 | `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` | Enable [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) on the captcha pages; the token is verified server-side before a server is started or extended. Set both or neither | *unset (disabled)* |

@@ -49,9 +49,9 @@ services:
     tmpfs:
       - /tmp
     ports:
-      # Put a TLS reverse proxy in front for public access; the admin GUI
-      # must never be used over plain HTTP.
-      - "5000:5000"
+      # Local TLS proxy only. Containerized proxies should reach port 5000
+      # on a shared private network instead of publishing it on all interfaces.
+      - "127.0.0.1:5000:5000"
     volumes:
       # Mount data directory so the remaining time state survives restarts
       - ./data:/data

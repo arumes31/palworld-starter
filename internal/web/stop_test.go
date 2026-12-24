@@ -8,6 +8,7 @@ import (
 )
 
 func TestStopAuthorized(t *testing.T) {
+	const configuredToken = "fixture-only-stop-token-not-a-real-secret"
 	cases := []struct {
 		name    string
 		token   string
@@ -15,16 +16,17 @@ func TestStopAuthorized(t *testing.T) {
 		headers map[string]string
 		want    bool
 	}{
-		{"loopback v4", "", "127.0.0.1:5555", nil, true},
-		{"loopback v6", "", "[::1]:5555", nil, true},
+		{"loopback v4", "", "127.0.0.1:5555", nil, false},
+		{"loopback v6", "", "[::1]:5555", nil, false},
 		{"remote peer", "", "203.0.113.7:5555", nil, false},
 		{"bridge peer", "", "172.17.0.1:5555", nil, false},
 		{"proxied via loopback XFF", "", "127.0.0.1:5555", map[string]string{"X-Forwarded-For": "203.0.113.7"}, false},
 		{"proxied via loopback X-Real-IP", "", "127.0.0.1:5555", map[string]string{"X-Real-IP": "203.0.113.7"}, false},
 		{"proxied via loopback Forwarded", "", "[::1]:5555", map[string]string{"Forwarded": "for=203.0.113.7"}, false},
-		{"token required, missing", "s3cret", "127.0.0.1:5555", nil, false},
-		{"token required, wrong", "s3cret", "127.0.0.1:5555", map[string]string{"X-Stop-Token": "nope"}, false},
-		{"token required, correct via proxy", "s3cret", "172.17.0.1:5555", map[string]string{"X-Stop-Token": "s3cret", "X-Forwarded-For": "203.0.113.7"}, true},
+		{"short token always denied", "short-fixture", "127.0.0.1:5555", map[string]string{"X-Stop-Token": "short-fixture"}, false},
+		{"token required, missing", configuredToken, "127.0.0.1:5555", nil, false},
+		{"token required, wrong", configuredToken, "127.0.0.1:5555", map[string]string{"X-Stop-Token": "nope"}, false},
+		{"token required, correct via proxy", configuredToken, "172.17.0.1:5555", map[string]string{"X-Stop-Token": configuredToken, "X-Forwarded-For": "203.0.113.7"}, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -42,12 +44,11 @@ func TestStopAuthorized(t *testing.T) {
 	}
 }
 
-func TestHandleStopRejectsProxiedLoopback(t *testing.T) {
+func TestHandleStopRejectsLoopbackWithoutToken(t *testing.T) {
 	srv := newTestServer(t)
 	srv.stopToken = ""
 	req := httptest.NewRequest(http.MethodPost, "/stop", nil)
 	req.RemoteAddr = "127.0.0.1:5555"
-	req.Header.Set("X-Forwarded-For", "203.0.113.7")
 	rr := httptest.NewRecorder()
 	srv.handleStop(rr, req)
 	if rr.Code != http.StatusForbidden {
