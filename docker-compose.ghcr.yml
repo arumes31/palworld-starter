@@ -34,8 +34,8 @@ services:
 
   palworld-starter:
     # Pin a specific build (e.g. :sha-<commit> or @sha256:<digest>) in production
-    # instead of following :latest.
-    image: ghcr.io/arumes31/palworld-starter:latest
+    # instead of following :main.
+    image: ${PALWORLD_STARTER_IMAGE:-ghcr.io/arumes31/palworld-starter:main}
     container_name: palworld-starter
     restart: unless-stopped
     depends_on:
