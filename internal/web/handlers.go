@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"html/template"
 	"log"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -677,27 +676,12 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte("OK"))
 }
 
-// stopAuthorized reports whether r may call POST /stop. With STOP_TOKEN set
-// the shared secret is required (works behind a reverse proxy where
-// RemoteAddr is useless). Unset, only a direct loopback caller is accepted:
-// a request carrying reverse-proxy forwarding headers is refused even from
-// loopback, because a same-host proxy would otherwise relay internet
-// clients through the loopback peer address.
+// stopAuthorized reports whether r may call POST /stop. A loopback peer
+// may be a reverse proxy, so its address and headers are not authorization.
 func (s *Server) stopAuthorized(r *http.Request) bool {
-	if s.stopToken != "" {
-		return subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Stop-Token")), []byte(s.stopToken)) == 1
-	}
-	for _, h := range []string{"X-Forwarded-For", "X-Real-Ip", "Forwarded"} {
-		if r.Header.Get(h) != "" {
-			return false
-		}
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	const minStopTokenBytes = 32
+	return len(s.stopToken) >= minStopTokenBytes &&
+		subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Stop-Token")), []byte(s.stopToken)) == 1
 }
 
 // handleStarting shows a boot progress page that polls /api/players until
